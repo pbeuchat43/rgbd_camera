@@ -2,6 +2,7 @@
 #include "rgbd_camera/camera_node.hpp"
 #include "rgbd_camera/odometry_output.hpp"
 #include "rgbd_camera/clock_recovery.hpp"
+#include <rgbd_camera_interfaces/zed_detection.hpp>
 #include <rgbd_camera_interfaces/msg/frame.hpp>
 #include <rgbd_camera_interfaces/msg/motion.hpp>
 #include <rgbd_camera_interfaces/msg/status.hpp>
@@ -40,7 +41,7 @@ class CameraNode::Implementation {
       : node_(node), provider_(std::move(provider)) {
     if (node.get_parameter("use_sim_time").as_bool())
       throw std::runtime_error("physical acquisition cannot use simulated ROS time");
-    config_.backend = setting<std::string>(node, "backend", "oak", "Explicit camera family: oak or realsense");
+    config_.backend = setting<std::string>(node, "backend", "oak", "Explicit camera family: oak, realsense or zed");
     config_.device_id = setting<std::string>(node, "device_id", "", "Exact device ID within the selected backend, or require exactly one device");
     config_.fps = setting<double>(node, "fps", 10.0, "RGB/depth rate request, 1..60 Hz; D455 above 30 uses native 60 Hz");
     config_.width = setting<int>(node, "width", 0, "Output width; both dimensions zero retain the backend default");
@@ -64,14 +65,34 @@ class CameraNode::Implementation {
     config_.imu_rate_hz = setting<int>(node, "imu_rate_hz", 0, "OAK raw rate request 100/200; zero preserves backend defaults");
     config_.mono_exposure_us = setting<int>(node, "mono_exposure_us", 0, "OAK stereo manual exposure; zero preserves auto exposure");
     config_.mono_iso = setting<int>(node, "mono_iso", 0, "OAK stereo manual ISO paired with mono_exposure_us");
+    config_.zed_depth_mode = setting<std::string>(node, "zed_depth_mode", "NEURAL", "ZED depth mode: NEURAL or NEURAL_LIGHT");
+    config_.zed_depth_device = setting<std::string>(node, "zed_depth_device", "GPU", "ZED depth processor: GPU or experimental PVA");
+    config_.zed_capture_fps = setting<int>(node, "zed_capture_fps", 30, "Native ZED rate: 30 or 60 for 30 Hz output");
+    config_.zed_video_usb_port = setting<std::string>(node, "zed_video_usb_port", "", "Optional selected UVC USB topology port");
+    config_.zed_video_usb_serial = setting<std::string>(node, "zed_video_usb_serial", "", "Optional selected UVC USB descriptor serial");
+    config_.zed_settings_path = setting<std::string>(node, "zed_settings_path", "", "Staged factory calibration directory");
     config_.optical_frame = setting<std::string>(node, "optical_frame", config_.backend + "_rgb_optical_frame", "Rectified RGB optical frame");
-    config_.imu_frame = setting<std::string>(node, "imu_frame", config_.backend == "oak" ? "oak_imu_native_frame" : "realsense_imu_frame",
+    config_.imu_frame = setting<std::string>(node, "imu_frame", config_.backend == "oak" ? "oak_imu_native_frame" : config_.backend + "_imu_frame",
         "Backend-declared IMU axes and origin; no mounting transform implied");
     config_.left_frame = setting<std::string>(node, "left_frame", config_.backend + "_left_optical_frame", "Left stereo optical frame");
     config_.right_frame = setting<std::string>(node, "right_frame", config_.backend + "_right_optical_frame", "Right stereo optical frame");
     config_.validate();
     if (config_.publish_stereo) odometry_output_ = std::make_unique<OdometryOutput>(node, config_);
     if (!provider_) provider_ = make_provider(config_.backend);
+    ZedDetectionSettings settings;
+    settings.mode = setting<std::string>(node, "zed_detection_mode", "off", "off, lucid_tracking or zed_onnx");
+    if (settings.mode != "off") {
+      if (config_.backend != "zed") throw std::runtime_error("ZED tracking requires the ZED camera backend");
+      settings.plugin = setting<std::string>(node, "zed_detection_plugin", settings.plugin, "Detector bridge library");
+      settings.wait_ms = setting<int>(node, "zed_detection_wait_ms", 30, "External detection handoff timeout");
+      using Strings = std::vector<std::string>;
+      settings.model_profiles = setting<Strings>(node, "zed_detection_model_profiles", {}, "Ordered detector descriptors");
+      settings.model_paths = setting<Strings>(node, "zed_detection_model_paths", {}, "Ordered native ONNX models");
+      settings.box_topics = setting<Strings>(node, "zed_detection_box_topics", {}, "Ordered Lucid capture detection topics");
+      settings.track_topics = setting<Strings>(node, "zed_detection_track_topics", {}, "Ordered output track topics");
+      detection_bridge_ = load_zed_detection_bridge(node, settings);
+      provider_->attach_zed_detection(detection_bridge_.get());
+    }
     const auto image_qos = rclcpp::SensorDataQoS().keep_last(1);
     frames_ = node.create_publisher<FrameMessage>("~/frames", image_qos);
     status_publisher_ = node.create_publisher<StatusMessage>("~/status", rclcpp::QoS(1).best_effort());
@@ -102,6 +123,7 @@ class CameraNode::Implementation {
   ~Implementation() {
     timer_->cancel();
     stopping_ = true;
+    if (detection_bridge_) detection_bridge_->cancel();
     if (worker_.joinable()) worker_.join();
   }
 
@@ -150,7 +172,15 @@ class CameraNode::Implementation {
       if (demanded(rgb_info_)) rgb_info_->publish(output->rgb_info);
       if (demanded(depth_info_)) depth_info_->publish(output->depth_info);
     }
-    frames_->publish(std::move(output));
+    if (detection_bridge_) {
+      ZedDetectionFrame admitted{output->capture, output->rgb.header, output->calibration_id,
+                                 output->rgb.width, output->rgb.height};
+      detection_bridge_->arm(admitted);
+      frames_->publish(std::move(output));
+      provider_->process_zed_detection(admitted);
+    } else {
+      frames_->publish(std::move(output));
+    }
   }
   void publish_motion(const Motion& input) {
     auto output = std::make_unique<MotionMessage>();
@@ -202,8 +232,10 @@ class CameraNode::Implementation {
   }
   void run() {
     try {
-      const auto started = monotonic_ns();
       identity_ = provider_->start(config_);
+      // The provider synchronously opens hardware and can initialize model engines.
+      // Start the first-pair deadline once the acquisition session exists.
+      const auto started = monotonic_ns();
       if (odometry_output_) odometry_output_->start(identity_);
       {
         std::lock_guard<std::mutex> guard(mutex_);
@@ -306,7 +338,8 @@ class CameraNode::Implementation {
         }
         if ((!last_raw && now - started > config_.startup_timeout_s * 1e9) ||
             (last_raw && now - last_raw > config_.stall_timeout_s * 1e9))
-          throw std::runtime_error(last_raw ? "raw_acquisition_stalled" : "first_pair_timeout: " + products.diagnostic.substr(0,1024));
+          throw std::runtime_error(std::string(last_raw ? "raw_acquisition_stalled" : "first_pair_timeout") +
+                                   (products.diagnostic.empty() ? "" : ": " + products.diagnostic.substr(0,1024)));
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
       }
     } catch (const std::exception& error) {
@@ -323,6 +356,7 @@ class CameraNode::Implementation {
     }
   }
 
+  std::unique_ptr<ZedDetectionBridge> detection_bridge_;
   CameraNode& node_;
   Config config_;
   Identity identity_;

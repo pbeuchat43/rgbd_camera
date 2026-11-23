@@ -39,6 +39,8 @@ class Observer(Node):
         self.camera, self.imu, self.tolerance_ms = camera, imu, tolerance_ms
         self.backend = backend
         self.width, self.height = 640, 480 if backend == "realsense" else 640
+        if backend == "zed":
+            self.width, self.height = 1280, 720
         self.optical_frame = backend + "_rgb_optical_frame"
         self.imu_axes = "sdk_depth_oriented_at_imu_origin" if backend == "realsense" else "sensor_native"
         self.frames, self.age_ms, self.skew_ms = [], [], []

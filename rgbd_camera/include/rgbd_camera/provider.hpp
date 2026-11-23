@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -12,6 +13,10 @@ namespace rgbd_camera {
 struct Config {
   std::string backend = "oak";
   std::string device_id;
+  std::string zed_depth_mode = "NEURAL", zed_depth_device = "GPU";
+  std::string zed_settings_path;  // Directory with selected SN<serial>.conf
+  std::string zed_video_usb_serial, zed_video_usb_port;
+  int zed_capture_fps = 30;
   double fps = 10.0;
   int width = 0, height = 0;  // Both zero retain the backend's legacy profile.
   int depth_width = 0, depth_height = 0;  // D455 native grid; zero follows RGB.
@@ -129,12 +134,16 @@ class StereoGate {
   uint64_t clock_rejected_ = 0;
 };
 
+struct ZedDetectionFrame;
+class ZedDetectionBridge;
 class Provider {
  public:
   virtual ~Provider() = default;
   virtual Identity start(const Config& config) = 0;
   // Nonblocking, bounded: one latest image pair and a small IMU batch.
   virtual Products poll() = 0;
+  virtual void attach_zed_detection(ZedDetectionBridge*) { throw std::logic_error("provider does not support ZED object tracking"); }
+  virtual void process_zed_detection(const ZedDetectionFrame&) {}
   virtual void stop() = 0;
 };
 
@@ -143,6 +152,8 @@ std::vector<DeviceDescriptor> discover_oak();  // never opens a device
 std::unique_ptr<Provider> make_oak_provider();
 std::vector<DeviceDescriptor> discover_realsense();  // probes controls, never starts capture
 std::unique_ptr<Provider> make_realsense_provider();
+std::vector<DeviceDescriptor> discover_zed();
+std::unique_ptr<Provider> make_zed_provider();
 std::vector<DeviceDescriptor> discover(const std::string& backend);
 std::unique_ptr<Provider> make_provider(const std::string& backend);
 

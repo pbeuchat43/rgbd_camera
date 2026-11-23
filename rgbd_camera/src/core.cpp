@@ -22,7 +22,7 @@ bool between(double value, double low, double high) {
 
 void Config::validate() const {
   require(timestamp_policy == "strict" || timestamp_policy == "recover", "timestamp_policy must be strict or recover");
-  require(backend == "oak" || backend == "realsense", "backend must be oak or realsense");
+  require(backend == "oak" || backend == "realsense" || backend == "zed", "backend must be oak, realsense or zed");
   require(between(fps, 1, 60), "fps must be finite and within [1, 60]");
   require((width == 0 && height == 0) ||
           (width == 640 && height == (backend == "oak" ? 640 : 480)) ||
@@ -34,6 +34,16 @@ void Config::validate() const {
           "explicit native depth is D455 640x480 at <=30 Hz");
   require(backend != "realsense" || output_height() != 360 || depth_width == 640,
           "D455 360p requires explicit 640x480 native depth");
+  if (backend == "zed") {
+    require(width == 1280 && height == 720 && fps == 30, "ZED requires explicit 1280x720 at 30 output Hz");
+    require(zed_capture_fps == 30 || zed_capture_fps == 60, "ZED capture rate must be 30 or 60");
+    require(zed_depth_mode == "NEURAL" || zed_depth_mode == "NEURAL_LIGHT", "unsupported ZED depth mode");
+    require(zed_depth_device == "GPU" || (zed_depth_device == "PVA" && zed_depth_mode == "NEURAL_LIGHT"),
+            "ZED requires GPU or experimental NEURAL_LIGHT on PVA");
+    require(!enable_imu && !publish_stereo, "ZED live profile admits RGB-D only; exposure midpoints unavailable");
+    require(device_id.empty() || std::regex_match(device_id, std::regex("[1-9][0-9]{0,9}")),
+            "ZED device_id must be its decimal SDK serial");
+  }
   require(!publish_stereo || (fps == 30 && (backend == "oak" ||
           (native_depth_width() == 640 && native_depth_height() == 480))),
           "stereo requires 30 Hz and D455 native depth/IR 640x480");

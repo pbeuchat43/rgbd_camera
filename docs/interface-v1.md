@@ -13,7 +13,7 @@ Providers must own their returned storage and stop on terminal faults.
 ## Ownership and configuration
 
 Starting `camera_node` or explicitly loading `rgbd_camera::CameraNode` starts
-capture. Discovery (`camera_discover --backend oak|realsense`) lists SDK-visible
+capture. Discovery (`camera_discover --backend oak|realsense|zed`) lists SDK-visible
 IDs/state/protocol without starting capture. OAK discovery reads descriptors;
 RealSense discovery probes device controls and requires USB access. Full sensor
 calibration and stream selection belong to the selected session. An empty selection
@@ -252,6 +252,8 @@ device. `clock_state=recovering` and unavailable stream status persist throughou
 the hold, and cumulative counters survive it. VO/VIO consumers must restart their
 estimator at this boundary; an association-cache reset alone is insufficient.
 The coordinated `visual_odometry` supervisor performs that restart.
+ZED must associate SDK grabs with UVC metadata before this gate can observe
+their clocks. See the [ZED association-loss policy](#zed-2i).
 
 A fixed `unix_offset_ns` sampled once per session maps monotonic acquisition time
 into each standard ROS header. The original monotonic time and mapping remain in
@@ -322,3 +324,66 @@ These profiles are deliberately narrow. Other hardware, sizes or native rates
 must extend the validated profile contract and its acceptance
 evidence. It cannot silently reinterpret optical-Z depth as range, distorted
 pixels as rectified, or unaligned images as aligned.
+
+## ZED 2i
+
+Select `backend=zed`, a decimal SDK `device_id`, `width=1280`, `height=720`
+and `fps=30.0`. Discovery may omit the ID only when one ZED 2i is available.
+The provider takes an exclusive lock on `zed:<serial>`, opens the SDK-selected
+video node, and verifies its USB 3 link and serial-matched sensor controller.
+Optional `zed_video_usb_serial` and `zed_video_usb_port` bind the video
+selection to the installed site's USB descriptor and physical port.
+`zed_settings_path` selects the directory containing the staged
+`SN<serial>.conf`. It defaults to `$ZED_DIR/settings` or `/usr/local/zed/settings`.
+The SDK requires a nonempty `HOME`. Startup checks it before opening the device.
+The owner destroys partial SDK sessions and verifies restoration of the selected
+controller's original usbhid binding at shutdown.
+
+The default profile computes `NEURAL` depth on `GPU`. `zed_depth_mode=NEURAL_LIGHT`
+also supports GPU and an experimental `zed_depth_device=PVA` selection.
+An SDK configuration fallback at open or during capture ends the session.
+`zed_capture_fps=60` requests native 60 Hz capture and SDK depth computation
+capped at 30 Hz. Standard ZED depth modes and detector workloads need separate
+performance evidence. Fill and temporal depth stabilization are disabled.
+The colour and aligned depth share a rectified-left camera model. Invalid
+depth and values outside the encodable millimetre range map to zero.
+
+Source sequence is the unwrapped kernel video sequence from the metadata
+sibling of the selected SDK node. Each published grab matches exactly one UVC
+record within 1 µs of SDK IMAGE time in Linux CLOCK_MONOTONIC. The capture's
+acquisition time is the matched kernel timestamp marked start of exposure.
+Host receipt is sampled when grab returns. These are software events. Neither
+eye supplies a measured exposure midpoint, so both midpoint and duration fields
+are zero. StereoCapture and the production VO/VIO profile are unavailable.
+SDK batched IMU is used in offline comparisons. Its lack of a native sample
+counter prevents admission to the current live Motion contract.
+
+An SDK grab with zero or multiple metadata matches is discarded before the
+shared clock gate. This includes an SDK time shift that breaks the join.
+If matches return before the acquisition deadline and raw counters still
+permit continuation, publication can resume in the same generation. A
+persistent loss of matches ends the session under either timestamp policy.
+The node reports `first_pair_timeout` at startup or `raw_acquisition_stalled`
+after capture has started, with the unmatched-grab diagnostic. Start a new
+camera session to acquire another generation. Monitor `unmatched_metadata`
+in addition to `clock_discontinuities`, which counts observed mapped steps.
+
+A verified 150 MHz presentation clock supplies the independent raw ticks for
+the clock-discontinuity gate. Native sequence and PTS advance across unsigned
+wraps. A reset or an ambiguous long gap ends the session. Status detail counts
+unmatched SDK grabs, overwritten provider frames, SDK-reported drops, and raw
+PTS wraps. A counted `cadence_disagreements` transition preserves the kernel
+sequence when raw PTS spans a different number of native periods and its
+elapsed time agrees with the kernel clock within a quarter-period.
+`native_observed_without_grab` counts intervening captures with
+metadata, including those skipped by the SDK compute cap.
+`native_missing_metadata` counts intervening sequence intervals whose metadata
+was unavailable to the join. A gap in an external reader can also include DDS
+loss. The SDK does not identify the cause of every skipped capture.
+
+Optional tracking loads the detector's bridge only when a tracking mode is
+selected. The camera holds the current SDK grab from publication through the
+bounded external-box wait. A failed clock or admission check bypasses
+tracking for that grab. See the detector package for track validity, model
+selection and its SDK-native output contract. Camera interfaces 0.4.0 install
+the C++ bridge header and retain the 0.3.0 ROS message schemas.

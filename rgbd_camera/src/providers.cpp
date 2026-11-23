@@ -4,6 +4,9 @@
 
 namespace rgbd_camera {
 std::vector<DeviceDescriptor> discover(const std::string& backend) {
+#ifdef RGBD_CAMERA_HAS_ZED
+  if (backend == "zed") return discover_zed();
+#endif
 #ifdef RGBD_CAMERA_HAS_OAK
   if (backend == "oak") return discover_oak();
 #endif
@@ -13,6 +16,9 @@ std::vector<DeviceDescriptor> discover(const std::string& backend) {
   throw std::runtime_error("camera backend unavailable in this build: " + backend);
 }
 std::unique_ptr<Provider> make_provider(const std::string& backend) {
+#ifdef RGBD_CAMERA_HAS_ZED
+  if (backend == "zed") return make_zed_provider();
+#endif
 #ifdef RGBD_CAMERA_HAS_OAK
   if (backend == "oak") return make_oak_provider();
 #endif

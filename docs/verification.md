@@ -10,7 +10,7 @@ For a new provider or a substantial adapter change, use the
 [camera-adapter qualification checklist](adapter-qualification.md) to select
 profiles, record criteria and cover geometry, clocks, VO/VIO, recovery and the
 installed workload. It distinguishes software checks from observed hardware and
-physical acceptance; it does not imply support for the planned ZED/Orbbec devices.
+physical acceptance; each new profile requires its own hardware evidence.
 
 ## Dependencies and build
 
@@ -262,3 +262,35 @@ help locate stalls but are not a complete trace of every queue operation.
 `--reader-depth N` changes only the external observer's image/result subscription
 queues (1 by default, bounded to 16); production camera/detector queues are
 unchanged. Retain that setting when comparing delivery or latency results.
+
+## USB ZED 2i
+
+On the reserved Jetson, stage SDK 5.6.0, its model resources and the selected
+factory calibration. Set `ZED_DIR` and make its `lib` directory available to
+the loader. Build with `-DRGBD_CAMERA_ENABLE_ZED=ON` and select the required
+other providers independently. A ZED-only build can disable OAK and RealSense.
+The optional provider requires CUDA development headers.
+
+`zed_metadata_stall` uses the production metadata join and a synthetic 30 Hz
+provider in the ROS camera node. An isolated −10 ms SDK IMAGE offset drops a
+grab and capture resumes in the same generation. A persistent +10 ms offset
+ends the session on the acquisition deadline under `timestamp_policy=recover`.
+An explicit restart opens a fresh generation. This test exercises offsets
+that break the join, with a synthetic clock and no physical camera.
+
+The isolated camera-only acceptance command uses domain 229, the local large-frame
+DDS profile and a serial obtained with `camera_discover --backend zed`.
+
+```sh
+ROS_DOMAIN_ID=229 tools/with_local_frames.sh python3 tools/verify_zed.py \
+  --executable "$(ros2 pkg prefix rgbd_camera)/lib/rgbd_camera/camera_node" \
+  --device "$ZED_SERIAL" --settings "$ZED_DIR/settings" --seconds 40 --output "$TRIAL_DIR"
+```
+
+Repeat with `--mode NEURAL_LIGHT`, with `--mode NEURAL_LIGHT --processor PVA`
+and with `--native-fps 60`. Use separate output directories. The observer
+checks the ROS wire encoding, optical-Z metadata, calibration, exact grab
+identity, unknown exposures, live freshness and generation. It reports
+acquisition-to-reader age separately from rates. A target at a measured
+distance and a synchronized optical event are needed for depth accuracy and
+physical latency measurements respectively.
