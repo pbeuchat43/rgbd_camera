@@ -26,11 +26,7 @@ Preserve its ownership, freshness, geometry and bounded-processing contracts.
   the shared device. Ordinary shutdown releases the sole session.
 - Follow the user's global workflow preferences. No automatic approval ceremonies.
 - New material is MIT, copyright Paul N. Beuchat. Preserve third-party notices.
-- `main` is the verified baseline; `dev` is for development. Work on feature or
-  maintenance branches from `dev`. Squash into `dev` after the user's finish
-  confirmation. Promote `main` only with separate agreement on a coordinated
-  milestone, then synchronize `dev`. Follow the user's global preferences for
-  history retention and cleanup. Passing checks alone does not authorize promotion.
+- Follow the shared [repository setup and release guide](../robot_runtime/docs/repository-setup-and-releases.md) ([GitHub copy](https://github.com/pbeuchat43/robot_runtime/blob/dev/docs/repository-setup-and-releases.md)) for branching, integration and releases.
 - Coordinate public interface/configuration changes with affected consumers.
   Update package/interface versions and `robot_deployment/sources.json` pins
   where required; record compatibility, rebuild requirements and tested revisions.
