@@ -1,5 +1,7 @@
 # Repository guidance
 
+Follow the [Lucid Conduct naming conventions](../robot_runtime/docs/naming-conventions.md) when introducing or reviewing names.
+
 `rgbd_camera` owns discovery, exclusive camera sessions, acquisition, calibration,
 frame association and optional integrated IMU delivery. Detection and spatial
 estimation belong to `rgbd_object_detector`. Read `README.md` and
