@@ -84,7 +84,7 @@ for TensorRT inference and depth-associated XYZ. Object detection, ArUco, video
 encoding and deployment migration remain separate responsibilities.
 
 Canonical repository: https://github.com/pbeuchat43/rgbd_camera.
-`main` is the verified baseline and `dev` the development branch.
+See the shared [repository setup and release guide](../robot_runtime/docs/repository-setup-and-releases.md) ([GitHub copy](https://github.com/pbeuchat43/robot_runtime/blob/dev/docs/repository-setup-and-releases.md)) for the development workflow.
 Version: 0.6.0 (development milestone, not a stable platform release).
 The [odometry input contract](docs/interface-v1.md#optional-odometry-input-package-040)
 adds explicit exposure timing, optional stereo and bounded gyro-time combined IMU.
