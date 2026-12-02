@@ -339,7 +339,10 @@ python3 "$repo/tools/audit_zed_mcu.py" mcu/mcu-reports.csv mcu/capture/imu.csv
 flock -u 9
 ```
 
-Use `live-metadata auto 2160` for a longer lighting step with a stationary scene.
+For an operator-paced lighting step, use `live-metadata auto 12000` with a
+stationary scene. After restoring the light, create an empty file named `stop`
+in that run's output directory. The probe finishes the current grab and closes
+its ledgers. The frame limit also bounds an unattended run.
 For operator-guided motion use `live auto 2250`. Wait for `CAPTURING` before the
 cue. Check disk space for lossless SVO2 first. Readback checks both unrectified
 mono views against independent CRC32 values for each live grab and checks the

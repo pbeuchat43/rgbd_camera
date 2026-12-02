@@ -208,6 +208,7 @@ static void capture(const fs::path& dir, const fs::path& settings, const std::st
             captures << ',' << setting << ',' << latched.imu.timestamp.getNanoseconds() << ',' << camera.getFrameDroppedCount()
                      << ',' << l.crc << ',' << r.crc << ',' << l.mean << ',' << r.mean << ',' << before << ',' << current << ',' << after << '\n';
             if (i == 0) std::cout << "CAPTURING" << std::endl;
+            if (!record && i > 0 && fs::exists(dir / "stop")) break;
         }
         if (record) camera.disableRecording();
         captures.close();
@@ -269,7 +270,7 @@ int main(int argc, char** argv) try {
         const int count = std::stoi(argv[5]);
         const std::string action = argv[3];
         if ((action != "live" && action != "live-metadata") || (mode != "auto" && (std::stoi(mode) < 1 || std::stoi(mode) > 100)) ||
-            count < 2 || count > 2400) throw std::runtime_error("Invalid capture configuration");
+            count < 2 || count > (action == "live-metadata" ? 12000 : 2400)) throw std::runtime_error("Invalid capture configuration");
         capture(dir, settings, mode, count, action == "live");
     }
     return 0;
