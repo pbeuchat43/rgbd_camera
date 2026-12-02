@@ -294,3 +294,67 @@ identity, unknown exposures, live freshness and generation. It reports
 acquisition-to-reader age separately from rates. A target at a measured
 distance and a synchronized optical event are needed for depth accuracy and
 physical latency measurements respectively.
+
+### USB exposure and IMU identity probe
+
+The standalone probe uses the ZED provider's serial-scoped lock, controller handback
+and UVC metadata join. Run it on the reserved Jetson, at HD720/30, with a private
+writable SDK session and the factory settings for the attached unit. Each output
+directory must be new. The live ledger preserves unmatched grabs, raw SDK batch
+duplicates, the SDK IMAGE event, host receipt, kernel sequence/PTS, midpoint query
+result, and the exposure control readback. A control value is a setting in percent.
+The SDK's microsecond-duration query and its return code are in `session.txt`.
+Neither readback associates an applied exposure duration with an individual eye.
+
+From this repository, set `SDK` to the extracted 5.6.0 SDK, `ROS_INSTALL` to the
+matching camera installation, `ZED_DIR` to the private writable SDK session and
+`TRIAL` to a new private output directory on the Jetson. Keep raw recordings,
+serials and factory data there.
+
+```bash
+set -eo pipefail
+umask 077
+mkdir -m 700 "$TRIAL"
+repo=$PWD
+export LD_LIBRARY_PATH="$ROS_INSTALL/lib:$SDK/lib:/usr/local/cuda/lib64:${LD_LIBRARY_PATH:-}"
+build_args=(-std=c++17 -O2 -I"$repo/rgbd_camera/include" -I"$repo/rgbd_camera/src"
+  -isystem "$SDK/include" -isystem /usr/local/cuda/include
+  "$repo/tools/zed_timing_probe.cpp" "$repo/rgbd_camera/src/zed_uvc.cpp"
+  -L"$ROS_INSTALL/lib" -lrgbd_camera_core -L"$SDK/lib" -lsl_zed -lz)
+g++ "${build_args[@]}" -o "$TRIAL/probe"
+g++ "${build_args[@]}" "$repo/tools/zed_mcu_audit.cpp" -lusb-1.0 -ldl \
+  -Wl,--export-dynamic-symbol=libusb_submit_transfer -o "$TRIAL/mcu_probe"
+
+cd "$TRIAL"
+exec 9>/tmp/dream-runtime-verification.lock
+flock -n 9
+for control in 25 75 auto; do
+  ./probe "live-$control" "$ZED_DIR/settings" live "$control" 120
+  ./probe "read-$control" "$ZED_DIR/settings" replay "$PWD/live-$control/stereo.svo2" 0
+  python3 "$repo/tools/audit_zed_timing.py" "live-$control" "read-$control" >"audit-$control.json"
+done
+mkdir mcu
+(cd mcu && ../mcu_probe capture "$ZED_DIR/settings" live-metadata 75 120)
+python3 "$repo/tools/audit_zed_mcu.py" mcu/mcu-reports.csv mcu/capture/imu.csv
+flock -u 9
+```
+
+Use `live-metadata auto 2160` for a longer lighting step with a stationary scene.
+For operator-guided motion use `live auto 2250`. Wait for `CAPTURING` before the
+cue. Check disk space for lossless SVO2 first. Readback checks both unrectified
+mono views against independent CRC32 values for each live grab and checks the
+six calibrated IMU axes by exact sample time. The SVO2 retains the full-resolution
+stereo data. The private factory file, per-open raw and rectified calibration,
+IMU transform, source, boot and generation are alongside it. The SDK truncates
+these SVO image stamps to microseconds. Keep the live CSV to recover the original
+nanosecond event and kernel capture identity.
+
+The optional MCU probe observes the ZED 2i sensor's interrupt-IN completions
+inside the test executable. It never opens a second sensor session. Its report
+layout follows the vendor's [Open Capture header](https://github.com/stereolabs/zed-open-capture/blob/master/include/sensorcapture_def.hpp).
+The 64-bit MCU tick and the video synchronization counter are different fields.
+The bench compares six uncalibrated axes after converting the SDK's IMAGE-axis
+values back to integer counts. It reports every ambiguous or unmatched signature.
+This observed correspondence does not supply a supported SDK sample ID. Reopen,
+repeated-value collisions and omitted packets matter before proposing a live
+Motion interface. The production library links no packet observer.
