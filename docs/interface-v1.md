@@ -352,6 +352,9 @@ Source sequence is the unwrapped kernel video sequence from the metadata
 sibling of the selected SDK node. Each published grab matches exactly one UVC
 record within 1 µs of SDK IMAGE time in Linux CLOCK_MONOTONIC. The capture's
 acquisition time is the matched kernel timestamp marked start of exposure.
+While publishing, Status detail reports `max_sdk_uvc_delta_ns`, the largest
+absolute timestamp difference among unique matches since the session opened.
+It measures the software join. Physical left/right skew has no measured bound.
 Host receipt is sampled when grab returns. These are software events. Neither
 eye supplies a measured exposure midpoint, so both midpoint and duration fields
 are zero. StereoCapture and the production VO/VIO profile are unavailable.

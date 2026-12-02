@@ -4,6 +4,7 @@
 #include "rgbd_camera/zed_detection_sdk.hpp"
 #include "zed_uvc.hpp"
 #include <sl/Camera.hpp>
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -181,6 +182,7 @@ class ZedProvider final : public Provider {
       sl::Mat left, depth;
       ZedCounter counter;
       uint64_t unmatched=0, overwritten=0, wraps=0;
+      int64_t max_sdk_uvc_delta_ns=0;
       std::optional<uint32_t> last_pts;
       sl::RuntimeParameters rt;
       rt.enable_fill_mode=false;
@@ -201,6 +203,7 @@ class ZedProvider final : public Provider {
           continue;
         }
         const auto stamp=counter.advance(*event,rate);
+        max_sdk_uvc_delta_ns=std::max(max_sdk_uvc_delta_ns,std::abs(sdk_ns-event->kernel_ns));
         if (last_pts && event->pts<*last_pts) ++wraps;
         last_pts=event->pts;
         success(camera_->retrieveImage(left,sl::VIEW::LEFT),"ZED retrieve rectified left");
@@ -217,6 +220,7 @@ class ZedProvider final : public Provider {
         pending_=std::move(frame);
         diagnostic_="zed_native_hz="+std::to_string(rate)+" compute_cap_hz=30 unmatched_metadata="+
             std::to_string(unmatched)+" overwritten="+std::to_string(overwritten)+
+            " max_sdk_uvc_delta_ns="+std::to_string(max_sdk_uvc_delta_ns)+
             " sdk_dropped="+std::to_string(camera_->getFrameDroppedCount())+
             " native_observed_without_grab="+std::to_string(metadata_->matched_intervals_without_grab())+
             " native_missing_metadata="+std::to_string(metadata_->missing_metadata_intervals())+
