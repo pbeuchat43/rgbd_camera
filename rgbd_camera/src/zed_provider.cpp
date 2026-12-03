@@ -136,6 +136,25 @@ class ZedProvider final : public Provider {
     const auto info=camera_->getCameraInformation();
     if (info.serial_number!=device.serial_number) throw std::runtime_error("ZED opened unexpected camera");
     geometry_=geometry(info,config,factory);
+    if (config.zed_odometry_mode != "off") {
+      if (bridge_) throw std::runtime_error("GEN_3 odometry and SDK object tracking cannot share this profile");
+      sl::PositionalTrackingParameters params;
+      params.mode=sl::POSITIONAL_TRACKING_MODE::GEN_3;
+      params.compute_preference=sl::COMPUTE_PREFERENCE::AUTO;
+      params.enable_imu_fusion=config.zed_odometry_mode=="vio";
+      params.enable_area_memory=false;
+      params.enable_pose_smoothing=false;
+      params.set_floor_as_origin=false;
+      params.set_gravity_as_origin=false;
+      success(camera_->enablePositionalTracking(params),"enable ZED GEN_3");
+      tracking_enabled_=true;
+      const auto actual=camera_->getPositionalTrackingParameters();
+      if (!camera_->isPositionalTrackingEnabled() || actual.mode!=params.mode ||
+          actual.enable_imu_fusion!=params.enable_imu_fusion || actual.enable_area_memory ||
+          !actual.area_file_path.empty() || actual.enable_pose_smoothing || actual.set_as_static ||
+          actual.set_floor_as_origin || actual.set_gravity_as_origin || actual.compute_preference!=params.compute_preference)
+        throw std::runtime_error("ZED effective positional tracking configuration mismatch");
+    }
     if (bridge_) detection_=std::make_unique<ZedDetection>(*camera_,*bridge_);
     id.usb_speed=metadata_->speed+" Mb/s";
     id.clock_domain="linux_monotonic:"+read_identifier("/proc/sys/kernel/random/boot_id");
@@ -166,6 +185,10 @@ class ZedProvider final : public Provider {
     detection_.reset();
     // The SDK may acquire USB resources before open() throws. Its destructor
     // closes even a partial session before we restore the kernel driver.
+    if (tracking_enabled_) {
+      camera_->disablePositionalTracking();
+      tracking_enabled_=false;
+    }
     camera_.reset();
     metadata_.reset();
     try {
@@ -177,6 +200,28 @@ class ZedProvider final : public Provider {
     lock_.close();
   }
  private:
+  ZedTracking tracking(int64_t image_ns) {
+    sl::Pose pose;
+    const auto state=camera_->getPosition(pose,sl::REFERENCE_FRAME::WORLD);
+    const auto detail=camera_->getPositionalTrackingStatus();
+    ZedTracking sample;
+    sample.image_ns=image_ns;
+    sample.pose_ns=pose.timestamp.getNanoseconds();
+    sample.pose_state=sl::toString(state).c_str();
+    sample.odometry_state=sl::toString(detail.odometry_status).c_str();
+    sample.fusion_state=sl::toString(detail.tracking_fusion_status).c_str();
+    if (!pose.valid || state!=sl::POSITIONAL_TRACKING_STATE::OK || sample.pose_ns!=image_ns) return sample;
+    const auto t=pose.pose_data.getTranslation();
+    const auto q=pose.pose_data.getOrientation();
+    const double norm=std::sqrt(q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w);
+    if (!std::isfinite(t.x) || !std::isfinite(t.y) || !std::isfinite(t.z) ||
+        !std::isfinite(norm) || std::abs(norm-1.)>0.005) return sample;
+    sample.translation_m={t.x*0.001,t.y*0.001,t.z*0.001};
+    sample.orientation_xyzw={q.x/norm,q.y/norm,q.z/norm,q.w/norm};
+    sample.valid=true;
+    return sample;
+  }
+
   void acquire(int rate) {
     try {
       sl::Mat left, depth;
@@ -213,6 +258,7 @@ class ZedProvider final : public Provider {
         frame->acquisition_ns=frame->depth_acquisition_ns=event->kernel_ns;
         frame->received_ns=received;
         frame->clocks.fill({stamp.device_ns,sdk_ns});
+        if (tracking_enabled_) frame->tracking=tracking(sdk_ns);
         frame->geometry=geometry_;
         pack(left,depth,*frame);
         std::lock_guard<std::mutex> lock(mutex_);
@@ -233,6 +279,7 @@ class ZedProvider final : public Provider {
   std::unique_ptr<sl::Camera> camera_;
   std::unique_ptr<ZedMetadata> metadata_;
   Geometry geometry_;
+  bool tracking_enabled_=false;
   ZedDetectionBridge* bridge_=nullptr;
   std::unique_ptr<ZedDetection> detection_;
   std::mutex mutex_;

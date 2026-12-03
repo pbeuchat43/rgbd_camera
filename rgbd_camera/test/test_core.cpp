@@ -36,6 +36,11 @@ int main() {
   auto wide = frame(); wide.geometry.width = 1280; wide.geometry.height = 720;
   wide.bgr.resize(1280*720*3); wide.depth_le.resize(1280*720*2);
   PairGate wide_gate(config); check(!wide_gate.admit(wide, wide.received_ns));
+  Config zed; zed.backend = "zed"; zed.width = 1280; zed.height = 720; zed.fps = 30;
+  for (const auto mode : {"off", "vo", "vio"}) { zed.zed_odometry_mode = mode; zed.validate(); }
+  zed.zed_capture_fps = 60; rejects([&] { zed.validate(); });
+  zed.zed_capture_fps = 30; zed.publish_stereo = true; rejects([&] { zed.validate(); });
+  zed.publish_stereo = false; zed.backend = "oak"; rejects([&] { zed.validate(); });
   Config high_rate; high_rate.fps = 60; high_rate.validate();
   high_rate.backend = "realsense"; high_rate.validate();
   high_rate.pairing_tolerance_ms = 15;

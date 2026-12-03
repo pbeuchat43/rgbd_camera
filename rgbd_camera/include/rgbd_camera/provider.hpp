@@ -16,6 +16,7 @@ struct Config {
   std::string zed_depth_mode = "NEURAL", zed_depth_device = "GPU";
   std::string zed_settings_path;  // Directory with selected SN<serial>.conf
   std::string zed_video_usb_serial, zed_video_usb_port;
+  std::string zed_odometry_mode = "off";
   int zed_capture_fps = 30;
   double fps = 10.0;
   int width = 0, height = 0;  // Both zero retain the backend's legacy profile.
@@ -91,7 +92,17 @@ struct Identity {
   std::shared_ptr<const InternalExtrinsics> extrinsics;
 };
 
+// A single successful grab, in the SDK IMAGE coordinate system.
+struct ZedTracking {
+  int64_t image_ns = 0, pose_ns = 0;
+  std::string pose_state, odometry_state, fusion_state;
+  bool valid = false;
+  std::array<double, 3> translation_m{};
+  std::array<double, 4> orientation_xyzw{};
+};
+
 struct Frame {
+  std::optional<ZedTracking> tracking;
   uint64_t sequence = 0, depth_sequence = 0;
   int64_t acquisition_ns = 0, depth_acquisition_ns = 0, received_ns = 0;
   int64_t exposure_midpoint_ns = 0, exposure_duration_ns = 0;

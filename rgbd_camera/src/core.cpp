@@ -34,6 +34,10 @@ void Config::validate() const {
           "explicit native depth is D455 640x480 at <=30 Hz");
   require(backend != "realsense" || output_height() != 360 || depth_width == 640,
           "D455 360p requires explicit 640x480 native depth");
+  require(zed_odometry_mode == "off" ||
+          (backend == "zed" && (zed_odometry_mode == "vo" || zed_odometry_mode == "vio") &&
+           zed_capture_fps == 30 && zed_depth_mode == "NEURAL" && zed_depth_device == "GPU"),
+          "GEN_3 odometry requires ZED native 30 Hz NEURAL/GPU and mode vo or vio");
   if (backend == "zed") {
     require(width == 1280 && height == 720 && fps == 30, "ZED requires explicit 1280x720 at 30 output Hz");
     require(zed_capture_fps == 30 || zed_capture_fps == 60, "ZED capture rate must be 30 or 60");

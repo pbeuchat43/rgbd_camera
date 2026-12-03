@@ -390,3 +390,17 @@ bounded external-box wait. A failed clock or admission check bypasses
 tracking for that grab. See the detector package for track validity, model
 selection and its SDK-native output contract. Camera interfaces 0.4.0 install
 the C++ bridge header and retain the 0.3.0 ROS message schemas.
+
+Interfaces 0.5.0 add the optional reliable `~/zed_tracking_sample` topic.
+The 720p30 native NEURAL/GPU bench profile accepts `zed_odometry_mode` values
+`off` (default), `vo` and `vio`. The camera owner enables SDK 5.6.0 GEN_3 on
+its existing handle, with IMU fusion selected only for VIO. The positional
+tracking parameters are verified after enable. SDK object-tracking presets
+have a separate session configuration and are excluded in these two modes.
+
+Each admitted RGB-D capture retains its original UVC identity and acquisition
+time. The sample adds the raw SDK IMAGE event, SDK pose time, detailed tracking
+and fusion states, and the pose in the SDK IMAGE basis in metres. A valid
+SDK pose requires exact pose/image timestamp equality. Fusion status determines
+whether vision contributed. The standard exposure fields remain zero. The
+camera publishes no public odometry or external IMU for this SDK contract.

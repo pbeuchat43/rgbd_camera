@@ -4,6 +4,7 @@
 #include "rgbd_camera/clock_recovery.hpp"
 #include <rgbd_camera_interfaces/zed_detection.hpp>
 #include <rgbd_camera_interfaces/msg/frame.hpp>
+#include <rgbd_camera_interfaces/msg/zed_tracking_sample.hpp>
 #include <rgbd_camera_interfaces/msg/motion.hpp>
 #include <rgbd_camera_interfaces/msg/status.hpp>
 #include <rcl_interfaces/msg/parameter_descriptor.hpp>
@@ -16,6 +17,7 @@
 namespace rgbd_camera {
 namespace {
 using FrameMessage = rgbd_camera_interfaces::msg::Frame;
+using TrackingMessage = rgbd_camera_interfaces::msg::ZedTrackingSample;
 using MotionMessage = rgbd_camera_interfaces::msg::Motion;
 using StatusMessage = rgbd_camera_interfaces::msg::Status;
 using CaptureReference = rgbd_camera_interfaces::msg::CaptureReference;
@@ -65,6 +67,7 @@ class CameraNode::Implementation {
     config_.imu_rate_hz = setting<int>(node, "imu_rate_hz", 0, "OAK raw rate request 100/200; zero preserves backend defaults");
     config_.mono_exposure_us = setting<int>(node, "mono_exposure_us", 0, "OAK stereo manual exposure; zero preserves auto exposure");
     config_.mono_iso = setting<int>(node, "mono_iso", 0, "OAK stereo manual ISO paired with mono_exposure_us");
+    config_.zed_odometry_mode = setting<std::string>(node, "zed_odometry_mode", "off", "Same-session GEN_3: off, vo or vio");
     config_.zed_depth_mode = setting<std::string>(node, "zed_depth_mode", "NEURAL", "ZED depth mode: NEURAL or NEURAL_LIGHT");
     config_.zed_depth_device = setting<std::string>(node, "zed_depth_device", "GPU", "ZED depth processor: GPU or experimental PVA");
     config_.zed_capture_fps = setting<int>(node, "zed_capture_fps", 30, "Native ZED rate: 30 or 60 for 30 Hz output");
@@ -94,6 +97,8 @@ class CameraNode::Implementation {
       provider_->attach_zed_detection(detection_bridge_.get());
     }
     const auto image_qos = rclcpp::SensorDataQoS().keep_last(1);
+    if (config_.zed_odometry_mode != "off")
+      tracking_ = node.create_publisher<TrackingMessage>("~/zed_tracking_sample", rclcpp::QoS(10));
     frames_ = node.create_publisher<FrameMessage>("~/frames", image_qos);
     status_publisher_ = node.create_publisher<StatusMessage>("~/status", rclcpp::QoS(1).best_effort());
     if (config_.publish_images) {
@@ -146,6 +151,28 @@ class CameraNode::Implementation {
     output->capture = reference("rgbd", input->sequence, input->acquisition_ns, input->received_ns);
     output->capture.exposure_midpoint_ns = input->exposure_midpoint_ns;
     output->capture.exposure_duration_ns = input->exposure_duration_ns;
+    if (input->tracking && tracking_) {
+      const auto& value = *input->tracking;
+      TrackingMessage sample;
+      sample.header = header(value.image_ns, config_.optical_frame);
+      sample.capture = output->capture;
+      sample.calibration_id = input->geometry.calibration_id;
+      sample.mode = config_.zed_odometry_mode;
+      sample.sdk_image_ns = value.image_ns;
+      sample.sdk_pose_ns = value.pose_ns;
+      sample.pose_state = value.pose_state;
+      sample.odometry_state = value.odometry_state;
+      sample.fusion_state = value.fusion_state;
+      sample.pose_valid = value.valid;
+      sample.pose.position.x = value.translation_m[0];
+      sample.pose.position.y = value.translation_m[1];
+      sample.pose.position.z = value.translation_m[2];
+      sample.pose.orientation.x = value.orientation_xyzw[0];
+      sample.pose.orientation.y = value.orientation_xyzw[1];
+      sample.pose.orientation.z = value.orientation_xyzw[2];
+      sample.pose.orientation.w = value.orientation_xyzw[3];
+      tracking_->publish(sample);
+    }
     output->depth_sequence = input->depth_sequence; output->depth_acquisition_ns = input->depth_acquisition_ns;
     output->depth_exposure_midpoint_ns = input->depth_exposure_midpoint_ns;
     output->depth_exposure_duration_ns = input->depth_exposure_duration_ns;
@@ -368,6 +395,7 @@ class CameraNode::Implementation {
   std::mutex mutex_;
   StatusMessage status_;
   rclcpp::TimerBase::SharedPtr timer_;
+  rclcpp::Publisher<TrackingMessage>::SharedPtr tracking_;
   rclcpp::Publisher<FrameMessage>::SharedPtr frames_;
   rclcpp::Publisher<StatusMessage>::SharedPtr status_publisher_;
   rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr rgb_, depth_;
